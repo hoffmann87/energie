@@ -58,11 +58,13 @@ if(setupPower&&/^[A-Za-z0-9 -]{4,60}$/.test(setupPower)){
  if(setupPowerShort&&/^\d{6,12}$/.test(setupPowerShort)&&normSerial(setupPower).endsWith(setupPowerShort))cfg.powerAlias={serial:setupPower,short:setupPowerShort};
  localStorage.setItem(CFG,JSON.stringify(cfg));
 }
+const setupWallModel=setupParams.get('wallModel'),setupWallDate=setupParams.get('wallDate'),setupWallValue=setupParams.get('wallValue');
+if(setupWallModel&&/^[A-Za-z0-9 -]{4,60}$/.test(setupWallModel)){cfg.wallModel=setupWallModel;localStorage.setItem(CFG,JSON.stringify(cfg))}
 const setupOldGas=setupParams.get('oldGas'),setupOldModel=setupParams.get('oldModel');
 if(setupOldGas&&/^[A-Za-z0-9 -]{4,60}$/.test(setupOldGas)){
  cfg.oldGas??={};cfg.oldGas.serial=setupOldGas;cfg.oldGas.model=setupOldModel?.slice(0,40)||cfg.oldGas.model||'BK-G4T';localStorage.setItem(CFG,JSON.stringify(cfg));
 }
-gasMigrationCount=applyGasCorrection();$('client').value=cfg.client||DEFAULT_CLIENT;$('folder').value=(setupFolder&&/^[-\w]+$/.test(setupFolder)?setupFolder:null)||cfg.folder||'';if(setupFolder&&/^[-\w]+$/.test(setupFolder)){config()}if(setupFolder||setupGas||setupGasFrom||setupOldGas||setupPower||setupPowerShort)history.replaceState(null,'',location.pathname+location.search);$('date').value=today();$('saveConfig').onclick=()=>{config();status('Einstellungen gespeichert.')};
+gasMigrationCount=applyGasCorrection();$('client').value=cfg.client||DEFAULT_CLIENT;$('folder').value=(setupFolder&&/^[-\w]+$/.test(setupFolder)?setupFolder:null)||cfg.folder||'';if(setupFolder&&/^[-\w]+$/.test(setupFolder)){config()}if(setupFolder||setupGas||setupGasFrom||setupOldGas||setupPower||setupPowerShort||setupWallModel||setupWallDate||setupWallValue)history.replaceState(null,'',location.pathname+location.search);$('date').value=today();$('saveConfig').onclick=()=>{config();status('Einstellungen gespeichert.')};
 function defaultUnit(type){return ['Gas','Wasser'].includes(type)?'m³':'kWh'}
 function defaultMeter(type){return type==='Strombezug'?'1.8.0':type==='Einspeisung'?'2.8.0':type==='Gas'&&cfg.meterNumbers.Gas?cfg.meterNumbers.Gas:'Gesamt'}
 function defaultKey(type){const existing=entries.filter(r=>r.type===type&&r.unit===defaultUnit(type));const exact=existing.find(r=>r.meter===defaultMeter(type));return exact?key(exact):type==='Gas'&&cfg.gasRegisterCorrection?.to===cfg.meterNumbers.Gas&&cfg.meterNumbers.Gas?[type,defaultMeter(type),defaultUnit(type)].join(' · '):existing.length?key(existing.slice().sort((a,b)=>b.date.localeCompare(a.date))[0]):[type,defaultMeter(type),defaultUnit(type)].join(' · ')}
@@ -162,12 +164,13 @@ function photoAssignment(text){
  const currentHit=hasSerial(raw,cfg.meterNumbers.Gas);
  const hits=METER_TYPES.filter(t=>{const serial=cfg.meterNumbers[t];return hasSerial(raw,serial)||(['Strombezug','Einspeisung'].includes(t)&&serial&&cfg.powerAlias?.serial===serial&&hasSerial(raw,cfg.powerAlias.short))});
  if(oldHit&&!hits.includes('Gas'))hits.push('Gas');
+ const wallModelHit=!hits.length&&!!cfg.wallModel&&hasSerial(raw,cfg.wallModel);if(wallModelHit)hits.push('Wallbox');
  const gasSerial=oldHit&&!currentHit?oldSerial:currentHit&&!oldHit?cfg.meterNumbers.Gas:'';
  const regs=[...raw.matchAll(/\b([12])\s*[.:]\s*8\s*[.:]\s*([012])\b/g)];
  const families=[...new Set(regs.map(r=>r[1]==='1'?'Strombezug':'Einspeisung'))];
  let types=hits.slice();
  if(hits.includes('Strombezug')&&hits.includes('Einspeisung')&&families.length)types=hits.filter(t=>!['Strombezug','Einspeisung'].includes(t)||families.includes(t));
- return {hits,types,regs,gasSerial,gasConflict:oldHit&&currentHit,oldModelHint:!!cfg.oldGas?.model&&hasSerial(raw,cfg.oldGas.model)};
+ return {hits,types,regs,gasSerial,wallModelHit,gasConflict:oldHit&&currentHit,oldModelHint:!!cfg.oldGas?.model&&hasSerial(raw,cfg.oldGas.model)};
 }
 function assignCandidates(d){
  const m=photoAssignment(d.text),out=[],seen=new Set();
@@ -179,7 +182,7 @@ function assignCandidates(d){
    if(unique){
      const compatible=!unit||unit===defaultUnit(unique);
      const conflicting=['Strombezug','Einspeisung'].includes(unique)&&c.meter&&c.type!==unique;
-     if(compatible&&!conflicting&&!(unique==='Gas'&&m.gasConflict)){t=unique;serial=unique==='Gas'?m.gasSerial:cfg.meterNumbers[unique];meter=unique==='Gas'&&serial?serial:(unique==='Strombezug'||unique==='Einspeisung')&&c.meter?c.meter:seriesMeter(unique);unit=unit||defaultUnit(unique);basis+=' · Zählernummer erkannt'}
+     if(compatible&&!conflicting&&!(unique==='Gas'&&m.gasConflict)){t=unique;serial=unique==='Gas'?m.gasSerial:unique==='Wallbox'&&m.wallModelHit?'':cfg.meterNumbers[unique]||'';meter=unique==='Gas'&&serial?serial:(unique==='Strombezug'||unique==='Einspeisung')&&c.meter?c.meter:seriesMeter(unique);unit=unit||defaultUnit(unique);basis+=m.wallModelHit?' · Wallbox-Modell erkannt (Nummer prüfen)':' · Zählernummer erkannt'}
      else{t='';meter='';serial='';basis+=' · Typkonflikt'}
    }else if(m.types.length>1){
      if(c.meter&&m.types.includes(c.type)&&['Strombezug','Einspeisung'].includes(c.type)){serial=cfg.meterNumbers[c.type];basis+=' · Register und Nummer erkannt'}
@@ -196,10 +199,10 @@ function assignCandidates(d){
 function displayDraft(d){
  clearReview();$('ocrText').value=d.text||'';
  if(d.error){$('reviewInfo').textContent='Auswertung fehlgeschlagen: '+d.error+' – bitte erneut auslesen oder manuell ablesen.';return}
- const assigned=assignCandidates(d),candidates=assigned.candidates;const m=assigned.match;$('reviewInfo').textContent=(m.gasConflict?'Alter und neuer Gaszähler erkannt – bitte Gerät auswählen. ':m.types.length===1?'Zähler zugeordnet: '+m.types[0]+' · '+(m.types[0]==='Gas'?m.gasSerial:cfg.meterNumbers[m.types[0]])+'. ':m.types.length>1?'Mehrere mögliche Zähler: '+m.types.join(' / ')+'. ':'Zählernummer nicht eindeutig erkannt. '+(m.oldModelHint?'Hinweis: Typ des alten Gaszählers erkannt. Bitte Nummer prüfen. ':''))+(candidates.length?'Erkannte Zahlen – Vorschläge, keine bestätigten Messwerte.':'Keine eindeutige Zahl erkannt. Bitte manuell ablesen.')+(d.confidence===null?'':' OCR-Textqualität: '+d.confidence+' %.');
+ const assigned=assignCandidates(d),candidates=assigned.candidates;const m=assigned.match;$('reviewInfo').textContent=(m.gasConflict?'Alter und neuer Gaszähler erkannt – bitte Gerät auswählen. ':m.wallModelHit?'Wallbox anhand Gerätetyp vorgeschlagen; Zählernummer prüfen. ':m.types.length===1?'Zähler zugeordnet: '+m.types[0]+' · '+(m.types[0]==='Gas'?m.gasSerial:cfg.meterNumbers[m.types[0]])+'. ':m.types.length>1?'Mehrere mögliche Zähler: '+m.types.join(' / ')+'. ':'Zählernummer nicht eindeutig erkannt. '+(m.oldModelHint?'Hinweis: Typ des alten Gaszählers erkannt. Bitte Nummer prüfen. ':''))+(candidates.length?'Erkannte Zahlen – Vorschläge, keine bestätigten Messwerte.':'Keine eindeutige Zahl erkannt. Bitte manuell ablesen.')+(d.confidence===null?'':' OCR-Textqualität: '+d.confidence+' %.');
  function apply(c){$('value').value=c.raw;$('type').value=c.type;$('unit').value=c.unit;$('meter').value=c.meter;$('serial').value=c.serial||''}
  for(const c of candidates){const b=el('button',c.raw+(c.unit?' '+c.unit:'')+(c.type?' · '+c.type:'')+(c.meter?' · '+c.meter:'')+' · '+c.basis);b.type='button';b.onclick=()=>apply(c);$('candidates').append(b)}
- const typed=candidates.filter(c=>c.meter&&c.serial);const strongest=typed.filter(c=>!c.basis.startsWith('Weitere erkannte Zahl'));if(strongest.length===1)apply(strongest[0]);else if(typed.length===1)apply(typed[0]);else if(m.types.length===1&&!m.gasConflict){$('type').value=m.types[0];$('type').onchange();if(m.types[0]==='Gas'&&m.gasSerial){$('meter').value=m.gasSerial;$('serial').value=m.gasSerial}}
+ const typed=candidates.filter(c=>c.meter&&(c.serial||m.wallModelHit&&c.type==='Wallbox'));const strongest=typed.filter(c=>!c.basis.startsWith('Weitere erkannte Zahl'));if(strongest.length===1)apply(strongest[0]);else if(typed.length===1)apply(typed[0]);else if(m.types.length===1&&!m.gasConflict){$('type').value=m.types[0];$('type').onchange();if(m.types[0]==='Gas'&&m.gasSerial){$('meter').value=m.gasSerial;$('serial').value=m.gasSerial}if(m.wallModelHit)$('serial').value=''}
 }
 async function ensureWorker(){
  if(!window.Tesseract)await new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';s.onload=ok;s.onerror=()=>no(Error('OCR-Bibliothek nicht geladen'));document.head.append(s)});
@@ -265,6 +268,10 @@ function renderMeters(keys,selected){
  saveNumber.onclick=()=>{const val=input.value.trim();if(val&&normSerial(val).length<4){alert('Bitte eine Zählernummer mit mindestens vier Zeichen eingeben.');return}const others=METER_TYPES.filter(x=>x!==t&&val&&normSerial(cfg.meterNumbers[x])===normSerial(val)&&!(['Strombezug','Einspeisung'].includes(t)&&['Strombezug','Einspeisung'].includes(x)));if(others.length&&!confirm('Diese Nummer ist bereits bei '+others.join(', ')+' hinterlegt. Trotzdem speichern?'))return;
  cfg.meterNumbers[t]=val;config();renderQueue();status(val?t+': Zählernummer gespeichert. Vorhandene OCR-Texte werden neu zugeordnet.':t+': Zählernummer entfernt.');saveNumber.textContent='Gespeichert ✓'};
  const v=el('button','Verbrauch anzeigen');v.type='button';v.onclick=()=>{$('filter').value=k;render();setTab('verbrauch')};actions.append(saveNumber,v);card.append(actions);
+ if(t==='Wallbox'){
+ const ml=el('label','Gerätetyp für Fotozuordnung'),mi=el('input');mi.type='text';mi.maxLength=60;mi.value=cfg.wallModel||'';ml.append(mi);card.append(ml);
+ const ms=el('button','Gerätetyp speichern');ms.type='button';ms.onclick=()=>{cfg.wallModel=mi.value.trim();config();renderQueue();status('Wallbox-Gerätetyp gespeichert.')};card.append(ms,el('small','Modellzuordnung ist nur ein Vorschlag, wenn die Zählernummer nicht erkannt wird.'));
+ }
  if(t==='Gas'){
  const sep=el('hr');sep.style.cssText='width:100%;border:0;border-top:1px solid var(--line);margin:10px 0';card.append(sep,el('b','Vorheriger Gaszähler / Zählerwechsel'));
  const oldLabel=el('label','Alte Zählernummer'),old=el('input');old.type='text';old.maxLength=60;old.value=cfg.oldGas?.serial||'';oldLabel.append(old);card.append(oldLabel);
@@ -283,6 +290,16 @@ setTab('verbrauch');
 
 function download(name,content,type){const a=el('a'),u=URL.createObjectURL(new Blob([content],{type}));a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
 const quote=s=>'"'+String(s??'').replaceAll('"','""')+'"';$('csv').onclick=()=>download('energie.csv','\ufeff'+[['Datum','Typ','Register','Zählernummer','Einheit','Stand','Datei'],...entries.map(r=>[r.date,r.type,r.meter,r.serial||'',r.unit,String(r.value).replace('.',','),r.filename])].map(r=>r.map(quote).join(';')).join('\n'),'text/csv;charset=utf-8');
-$('backup').onclick=()=>download('energie-backup.json',JSON.stringify({entries,meterNumbers:cfg.meterNumbers,oldGas:cfg.oldGas,powerAlias:cfg.powerAlias},null,2),'application/json');
-$('restore').onchange=async e=>{try{const backup=JSON.parse(await e.target.files[0].text()),data=Array.isArray(backup)?backup:backup.entries;if(!Array.isArray(data)||!data.every(r=>typeof r.id==='string'&&typeof r.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(r.date)&&Number.isFinite(day(r.date))&&typeof r.meter==='string'&&typeof r.type==='string'&&typeof r.unit==='string'&&Number.isFinite(r.value)&&r.value>=0))throw Error('Ungültige Sicherung');if(confirm('Aktuelle Ablesungen durch Sicherung ersetzen?')){entries=data;if(backup.meterNumbers&&typeof backup.meterNumbers==='object'){for(const t of METER_TYPES)if(typeof backup.meterNumbers[t]==='string')cfg.meterNumbers[t]=backup.meterNumbers[t].slice(0,60);config()}if(backup.oldGas&&typeof backup.oldGas.serial==='string') {cfg.oldGas={serial:backup.oldGas.serial.slice(0,60),model:String(backup.oldGas.model||'').slice(0,40)};config()}if(backup.powerAlias&&typeof backup.powerAlias.serial==='string'&&typeof backup.powerAlias.short==='string'&&/^\d{6,12}$/.test(backup.powerAlias.short)&&normSerial(backup.powerAlias.serial).endsWith(backup.powerAlias.short)){cfg.powerAlias={serial:backup.powerAlias.serial.slice(0,60),short:backup.powerAlias.short};config()}applyGasCorrection();save()}}catch(e){status(e.message)}};render();if(gasMigrationCount)status(gasMigrationCount+' Gas-Ablesung(en) korrigiert. Messwerte und Fotos bleiben erhalten.');
+$('backup').onclick=()=>download('energie-backup.json',JSON.stringify({entries,meterNumbers:cfg.meterNumbers,oldGas:cfg.oldGas,powerAlias:cfg.powerAlias,wallModel:cfg.wallModel},null,2),'application/json');
+$('restore').onchange=async e=>{try{const backup=JSON.parse(await e.target.files[0].text()),data=Array.isArray(backup)?backup:backup.entries;if(!Array.isArray(data)||!data.every(r=>typeof r.id==='string'&&typeof r.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(r.date)&&Number.isFinite(day(r.date))&&typeof r.meter==='string'&&typeof r.type==='string'&&typeof r.unit==='string'&&Number.isFinite(r.value)&&r.value>=0))throw Error('Ungültige Sicherung');if(confirm('Aktuelle Ablesungen durch Sicherung ersetzen?')){entries=data;if(backup.meterNumbers&&typeof backup.meterNumbers==='object'){for(const t of METER_TYPES)if(typeof backup.meterNumbers[t]==='string')cfg.meterNumbers[t]=backup.meterNumbers[t].slice(0,60);config()}if(backup.oldGas&&typeof backup.oldGas.serial==='string') {cfg.oldGas={serial:backup.oldGas.serial.slice(0,60),model:String(backup.oldGas.model||'').slice(0,40)};config()}if(backup.powerAlias&&typeof backup.powerAlias.serial==='string'&&typeof backup.powerAlias.short==='string'&&/^\d{6,12}$/.test(backup.powerAlias.short)&&normSerial(backup.powerAlias.serial).endsWith(backup.powerAlias.short)){cfg.powerAlias={serial:backup.powerAlias.serial.slice(0,60),short:backup.powerAlias.short};config()}if(typeof backup.wallModel==='string'){cfg.wallModel=backup.wallModel.slice(0,60);config()}applyGasCorrection();save()}}catch(e){status(e.message)}};render();if(gasMigrationCount)status(gasMigrationCount+' Gas-Ablesung(en) korrigiert. Messwerte und Fotos bleiben erhalten.');
+function importWallReading(date,raw){
+ if(!date||!raw||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(day(date))||new Date(day(date)).toISOString().slice(0,10)!==date||!/^\d+(?:[.,]\d{1,4})?$/.test(raw))return;
+ const value=Number(raw.replace(',','.'));if(!Number.isFinite(value)||value<0)return;
+ const existing=entries.filter(x=>x.type==='Wallbox'&&x.unit==='kWh'&&x.date===date);
+ if(existing.some(x=>x.value===value)){status('Wallbox-Ablesung vom '+date+' ist bereits vorhanden.');return}
+ if(existing.length){status('Wallbox-Ablesung vom '+date+' vorhanden, abweichender Wert '+fmt(value)+' kWh. Bitte vorhandenen Stand manuell prüfen.');return}
+ const reading={id:crypto.randomUUID?.()||String(Date.now()),date,type:'Wallbox',meter:seriesMeter('Wallbox'),serial:cfg.meterNumbers.Wallbox||'',unit:'kWh',value,fileId:null,filename:'Ablesung aus bereitgestelltem Foto'};
+ entries.push(reading);save();$('filter').value=key(reading);render();setTab('verbrauch');status('Wallbox-Ablesung vom '+date+': '+fmt(value)+' kWh gespeichert.');
+}
+importWallReading(setupWallDate,setupWallValue);
 </script></body></html>
