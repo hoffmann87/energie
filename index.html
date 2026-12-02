@@ -78,7 +78,7 @@ $('type').onchange=()=>{const t=$('type').value;$('unit').value=t?defaultUnit(t)
 function el(tag,txt){let e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;return e}
 function bars(id,arr,unit){const box=$(id);box.replaceChildren();if(!arr.length){box.append(el('p','Noch keine auswertbaren Ableseintervalle.'));return}const max=Math.max(...arr.map(x=>x[1]),1);for(const [name,n] of arr){const row=el('div');row.className='barline';const track=el('div');track.className='track';const b=el('div');b.className='bar';b.style.width=(100*n/max)+'%';track.append(b);row.append(el('span',name),track,el('span',fmt(n)+' '+unit));box.append(row)}}
 function categoryList(type){return entries.filter(r=>r.type===type&&r.unit===defaultUnit(type)).sort((a,b)=>a.date.localeCompare(b.date)||Number(!!b.calculated)-Number(!!a.calculated))}
-function currentList(type){const configured=cfg.meterNumbers[type]||'';return categoryList(type).filter(r=>!r.id.startsWith('verbrauch-xlsx-')&&!/^Historisch\b/.test(r.meter)&&!(type==='Gas'&&cfg.oldGas?.serial&&(normSerial(r.meter)===normSerial(cfg.oldGas.serial)||normSerial(r.serial)===normSerial(cfg.oldGas.serial)))&&(!configured||!r.serial||normSerial(configured)===normSerial(r.serial)))}
+function currentList(type){const configured=cfg.meterNumbers[type]||'';return categoryList(type).filter(r=>(!r.id.startsWith('verbrauch-xlsx-')||r.fileId||r.serial&&configured&&normSerial(r.serial)===normSerial(configured))&&!/^Historisch\b/.test(r.meter)&&!(type==='Gas'&&cfg.oldGas?.serial&&(normSerial(r.meter)===normSerial(cfg.oldGas.serial)||normSerial(r.serial)===normSerial(cfg.oldGas.serial)))&&(!configured||!r.serial||normSerial(configured)===normSerial(r.serial)))}
 function intervalData(list){
  const groups=new Map(),diffs=new Map(),intervals=[];
  for(const r of list){const k=key(r);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r)}
@@ -117,10 +117,37 @@ async function importDriveHistory(candidates,attempt){
  for(const r of doc.entries){if(!r||!/^verbrauch-xlsx-[A-Z]+[0-9]+$/.test(r.id)||!['Gas','Strombezug','Wasser','Einspeisung','Wallbox','Sonstiges'].includes(r.type)||!['m³','kWh','MWh'].includes(r.unit)||typeof r.meter!=='string'||!r.meter||r.meter.length>100||typeof r.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(r.date)||!Number.isFinite(day(r.date))||new Date(day(r.date)).toISOString().slice(0,10)!==r.date||!Number.isFinite(r.value)||r.value<0)throw Error('Ungültige historische Ablesung');
  if(seen.has(r.id))continue;seen.add(r.id);added.push({id:r.id,date:r.date,type:r.type,meter:r.meter,serial:'',unit:r.unit,value:r.value,fileId:null,filename:'Verbrauch.xlsx · '+String(r.sourceCell||'')+(r.calculated?' (berechnet)':''),source:'Verbrauch.xlsx',calculated:!!r.calculated});}
  if(added.length){entries.push(...added);save();}
- info.textContent='Verbrauchshistorie: '+doc.entries.length+' Werte in Drive, '+added.length+' neu importiert. Historische Verbrauchswerte sind in den fünf Zählerkategorien enthalten; nicht eindeutig zugeordnete PV-Werte bleiben separat gespeichert.';
+ info.textContent='Verbrauchshistorie: '+doc.entries.length+' Werte in Drive, '+added.length+' neu importiert. Historische Verbrauchswerte sind in den fünf Zählerkategorien enthalten.';
  }catch(e){if(attempt===authAttempt)info.textContent='Historienimport: '+e.message;}
 }
-async function listFiles(){const attempt=authAttempt;status('Drive-Ordner wird gelesen …');let page;const histories=[];files=[];do{const q=new URLSearchParams({q:"'"+cfg.folder+"' in parents and trashed = false",fields:'nextPageToken,files(id,name,mimeType,createdTime,modifiedTime)',pageSize:'1000',orderBy:'name'});if(page)q.set('pageToken',page);let data=await(await api('https://www.googleapis.com/drive/v3/files?'+q)) .json();if(attempt!==authAttempt||!token)return;files.push(...data.files.filter(f=>f.mimeType.startsWith('image/')));histories.push(...data.files.filter(f=>f.name==='verbrauch-historie.json'));page=data.nextPageToken}while(page);await importDriveHistory(histories,attempt);if(attempt!==authAttempt||!token)return;cfg.lastSync=new Date().toISOString();localStorage.setItem(CFG,JSON.stringify(cfg));renderQueue();status(files.length+' Fotos im Drive-Ordner gefunden.');if($('autoBatch').checked&&pendingFiles().length){await runBatch(false)}}
+async function importPhotoReconciliation(candidates,attempt){
+ const info=$('historySync');if(!candidates.length)return;
+ if(candidates.length!==1){info.textContent+=' Fotoabgleich: Dateiname nicht eindeutig.';return;}
+ try{
+ const doc=await(await api('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(candidates[0].id)+'?alt=media')).json();
+ if(attempt!==authAttempt||!token)return;
+ if(doc.schema!=='energie-fotoabgleich-v1'||!Array.isArray(doc.entries)||doc.entries.length>20000||!Array.isArray(doc.aliases))throw Error('Ungültiger Fotoabgleich');
+ const validSerial=x=>typeof x==='string'&&x.length<=100;
+ const validReading=x=>x&&/^foto-abgleich-\d{8}_\d{6}$/.test(x.id)&&METER_TYPES.includes(x.type)&&x.unit===defaultUnit(x.type)&&typeof x.meter==='string'&&x.meter.length>0&&x.meter.length<=100&&validSerial(x.serial)&&typeof x.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x.date)&&Number.isFinite(day(x.date))&&new Date(day(x.date)).toISOString().slice(0,10)===x.date&&Number.isFinite(x.value)&&x.value>=0&&typeof x.fileId==='string'&&/^[\w-]+$/.test(x.fileId)&&typeof x.filename==='string';
+ if(!doc.entries.every(validReading)||!doc.aliases.every(a=>a&&typeof a.type==='string'&&typeof a.meter==='string'&&METER_TYPES.includes(a.toType)&&typeof a.toMeter==='string'&&validSerial(a.serial)))throw Error('Ungültige Ablesung oder Zuordnung');
+ let updated=0,added=0,conflicts=0,mapped=0;
+ for(const x of entries){if(!x.id.startsWith('verbrauch-xlsx-'))continue;const a=doc.aliases.find(a=>a.type===x.type&&a.meter===x.meter);if(a){Object.assign(x,{type:a.toType,meter:a.toMeter,serial:a.serial});mapped++}}
+ if(doc.meterNumbers&&typeof doc.meterNumbers==='object'){for(const t of METER_TYPES){const n=doc.meterNumbers[t];if(!validSerial(n)||!n)continue;if(!cfg.meterNumbers[t]||(t==='Gas'&&normSerial(cfg.meterNumbers[t])===normSerial(doc.oldGas?.serial)))cfg.meterNumbers[t]=n;}}
+ if(doc.oldGas&&validSerial(doc.oldGas.serial)&&doc.oldGas.serial){if(!cfg.oldGas?.serial||normSerial(cfg.oldGas.serial)===normSerial(doc.meterNumbers?.Gas))cfg.oldGas={serial:doc.oldGas.serial,model:String(doc.oldGas.model||'')};if(cfg.gasRegisterCorrection?.to&&normSerial(cfg.gasRegisterCorrection.to)===normSerial(doc.oldGas.serial))delete cfg.gasRegisterCorrection;}
+ for(const p of doc.entries){
+ const exact=entries.find(x=>x.type===p.type&&(x.id===p.id||x.fileId===p.fileId||x.filename===p.filename));
+ const same=entries.filter(x=>x.date===p.date&&x.type===p.type&&x.unit===p.unit);
+ const eq=x=>x.value===p.value||(p.unit==='m³'&&Math.floor(x.value)===p.value);
+ const compatible=x=>!x.serial||!p.serial||normSerial(x.serial)===normSerial(p.serial)||x.meter===p.meter;
+ const match=exact||same.find(x=>compatible(x)&&eq(x))||same.find(x=>x.id.startsWith('verbrauch-xlsx-')&&x.calculated&&x.meter===p.meter);
+ if(match){if(!eq(match)&&!match.calculated){conflicts++;continue}const value=match.calculated?p.value:match.value;const patch={meter:p.meter,serial:p.serial||match.serial||'',value,fileId:p.fileId,filename:p.filename,source:match.id.startsWith('verbrauch-xlsx-')?'Verbrauch.xlsx / Zählerfoto':'Geprüftes Zählerfoto',calculated:false};if(Object.keys(patch).some(k=>match[k]!==patch[k])){Object.assign(match,patch);updated++}continue}
+ if(same.some(compatible)){conflicts++;continue}
+ entries.push({...p,source:'Geprüftes Zählerfoto',calculated:false});added++;
+ }
+ localStorage.setItem(CFG,JSON.stringify(cfg));save();info.textContent+=' Fotoabgleich: '+added+' ergänzt, '+updated+' bestätigt/aktualisiert, '+mapped+' zugeordnet'+(conflicts?', '+conflicts+' abweichende Werte zur Prüfung':'')+'.';
+ }catch(e){if(attempt===authAttempt)info.textContent+=' Fotoabgleich: '+e.message;}
+}
+async function listFiles(){const attempt=authAttempt;status('Drive-Ordner wird gelesen …');let page;const histories=[],photoChecks=[];files=[];do{const q=new URLSearchParams({q:"'"+cfg.folder+"' in parents and trashed = false",fields:'nextPageToken,files(id,name,mimeType,createdTime,modifiedTime)',pageSize:'1000',orderBy:'name'});if(page)q.set('pageToken',page);let data=await(await api('https://www.googleapis.com/drive/v3/files?'+q)) .json();if(attempt!==authAttempt||!token)return;files.push(...data.files.filter(f=>f.mimeType.startsWith('image/')));histories.push(...data.files.filter(f=>f.name==='verbrauch-historie.json'));photoChecks.push(...data.files.filter(f=>f.name==='zaehlerfoto-abgleich.json'));page=data.nextPageToken}while(page);await importDriveHistory(histories,attempt);if(attempt!==authAttempt||!token)return;await importPhotoReconciliation(photoChecks,attempt);if(attempt!==authAttempt||!token)return;cfg.lastSync=new Date().toISOString();localStorage.setItem(CFG,JSON.stringify(cfg));renderQueue();status(files.length+' Fotos im Drive-Ordner gefunden.');if($('autoBatch').checked&&pendingFiles().length){await runBatch(false)}}
 
 function confirmed(f){return entries.some(r=>r.fileId===f.id)}
 function validDraft(f){const d=drafts[f.id];return d&&d.modifiedTime===(f.modifiedTime||'')?d:null}
