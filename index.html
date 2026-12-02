@@ -5,40 +5,155 @@
 </style><script async defer src="https://accounts.google.com/gsi/client"></script></head><body><main>
 <header><div><div class="tag">PERSÖNLICHES VERBRAUCHSPORTAL</div><h1>⚡ Energie</h1><div class="muted">Zählerstände · Verbrauch · Kosten</div></div><div class="actions"><button class="primary" id="sync">Google Drive verbinden / synchronisieren</button><button id="disconnect">Trennen</button></div></header>
 <p id="status" class="muted" role="status">Bereit. Noch keine Daten verbunden.</p>
+<section class="panel" id="batchPanel"><div class="tag">AUTOMATISCHE FOTOAUSWERTUNG · V2</div><h2 style="margin-top:8px">Zählerfotos importieren</h2><div class="grid"><div class="kpi"><small>Fotos</small><strong id="photoCount">—</strong></div><div class="kpi"><small>Zur Kontrolle</small><strong id="reviewCount">0</strong></div><div class="kpi"><small>Bestätigte Fotos</small><strong id="confirmedCount">0</strong></div></div><p><progress id="batchProgress" max="1" value="0" style="width:100%;accent-color:var(--accent)"></progress></p><p id="batchStatus" class="muted">Nach der Google-Anmeldung werden neue Fotos automatisch analysiert.</p><div class="actions"><button id="batchStart" class="primary" disabled>Neue Fotos auslesen</button><button id="batchStop" disabled>Stoppen</button><button id="batchRetry" disabled>Fehler erneut auslesen</button><button id="nextReview" disabled>Erstes offenes Foto prüfen</button></div><label style="flex-direction:row;align-items:center;margin-top:12px"><input type="checkbox" id="autoBatch" style="width:auto" checked> Neue Fotos bei Synchronisierung automatisch auslesen</label><p class="muted">Die Bilderkennung läuft lokal im Browser. Offen lassen, bis die Verarbeitung abgeschlossen ist. Vorschläge müssen geprüft werden; nur bestätigte Werte zählen zum Verbrauch.</p></section>
 <section class="panel"><details id="settings"><summary>Google Drive &amp; Einstellungen</summary><p class="muted">Google OAuth-Web-Client-ID und Link des privaten Drive-Ordners eintragen. Das Zugriffstoken bleibt im Arbeitsspeicher. Die App fordert Drive-Lesezugriff an, liest aber nur den angegebenen Ordner.</p><div class="grid"><label>OAuth-Client-ID<input id="client" placeholder="…apps.googleusercontent.com"></label><label>Ordner-ID oder Drive-Ordnerlink<input id="folder" placeholder="https://drive.google.com/drive/folders/…"></label></div><p><button id="saveConfig">Einstellungen speichern</button></p></details></section>
 <section class="panel"><div class="grid"><label>Zähler / Register<select id="filter"></select></label><label>Arbeitspreis (€/Einheit, optional)<input id="price" type="number" min="0" step="0.0001" placeholder="z. B. 0,32"></label></div></section>
 <div class="grid"><div class="kpi"><small>Letzter Zählerstand</small><strong id="last">—</strong><small id="lastdate"></small></div><div class="kpi"><small>Letztes Intervall</small><strong id="delta">—</strong><small id="interval"></small></div><div class="kpi"><small>Ø pro Tag (letztes Intervall)</small><strong id="avg">—</strong></div><div class="kpi"><small>Hochrechnung / Jahr</small><strong id="forecast">—</strong><small id="cost"></small></div></div>
 <section class="panel"><h2>Jahresvergleich</h2><p class="muted">Verbrauch zwischen bestätigten Ablesungen gleichmäßig auf Kalenderperioden verteilt. Teiljahre sind nicht vollständig vergleichbar. Die Aufteilung ist eine Schätzung, keine Tagesmessung.</p><div id="years"></div><h2 style="margin-top:24px">Monatsverlauf</h2><label>Jahr<select id="year"></select></label><div id="months"></div></section>
-<section class="panel"><h2>Zählerfotos &amp; Ablesung</h2><div class="actions"><label>Lokales Foto auswählen<input type="file" id="localPhoto" accept="image/*"></label><button id="ocr" disabled>Texterkennung starten</button></div><p class="muted">Fotos aus Drive erscheinen nach der Anmeldung. Die optionale Texterkennung läuft im Browser und lädt Tesseract-Code und Sprachdaten aus dem Internet. Alle Werte am Foto prüfen.</p><div class="queue" id="queue"></div><img id="photo" alt="Zählerfoto zur Prüfung"><textarea id="ocrText" readonly placeholder="Erkannter Rohtext erscheint hier"></textarea><form id="reading"><div class="grid"><label>Datum<input type="date" id="date" required></label><label>Zählertyp<select id="type"><option>Strombezug</option><option>Einspeisung</option><option>Wasser</option><option>Gas</option><option>Wärme</option><option>Sonstiges</option></select></label><label>Zählerkennung / Register<input id="meter" required placeholder="z. B. 1.8.0"></label><label>Einheit<select id="unit"><option>kWh</option><option>m³</option><option>MWh</option></select></label><label>Zählerstand<input id="value" inputmode="decimal" required placeholder="12345,6"></label></div><p class="muted" id="source">Manuelle Ablesung</p><div class="actions"><button type="submit" class="primary">Geprüften Stand speichern</button><button type="button" id="reset">Neue Ablesung</button></div></form></section>
+<section class="panel"><h2>Zählerfotos &amp; Ablesung</h2><div class="actions"><label>Lokales Foto auswählen<input type="file" id="localPhoto" accept="image/*"></label><button id="ocr" disabled>Texterkennung starten</button></div><p class="muted">Fotos aus Drive erscheinen nach der Anmeldung. Die optionale Texterkennung läuft im Browser und lädt Tesseract-Code und Sprachdaten aus dem Internet. Alle Werte am Foto prüfen.</p><div class="queue" id="queue"></div><div id="reviewInfo" class="muted" style="margin-top:12px"></div><div id="candidates" class="actions" style="margin:10px 0"></div><img id="photo" alt="Zählerfoto zur Prüfung"><textarea id="ocrText" readonly placeholder="Erkannter Rohtext erscheint hier"></textarea><form id="reading"><div class="grid"><label>Datum<input type="date" id="date" required></label><label>Zählertyp<select id="type" required><option value="">Bitte auswählen</option><option>Strombezug</option><option>Einspeisung</option><option>Wasser</option><option>Gas</option><option>Wärme</option><option>Sonstiges</option></select></label><label>Zählerkennung / Register<input id="meter" required placeholder="z. B. 1.8.0"></label><label>Einheit<select id="unit" required><option value="">Bitte auswählen</option><option>kWh</option><option>m³</option><option>MWh</option></select></label><label>Zählerstand<input id="value" inputmode="decimal" required placeholder="12345,6"></label></div><p class="muted" id="source">Manuelle Ablesung</p><div class="actions"><button type="submit" class="primary">Geprüften Stand speichern</button><button type="button" id="reset">Neue Ablesung</button></div></form></section>
 <section class="panel"><h2>Zählerstand-Historie</h2><div class="actions"><button id="csv">CSV exportieren</button><button id="backup">Datensicherung (JSON)</button><label>Sicherung importieren<input type="file" id="restore" accept="application/json,.json"></label></div><p class="muted">Messwerte und Einstellungen bleiben in diesem Browser. Keine geräteübergreifende Synchronisierung; Originalfotos verbleiben in Drive.</p><div class="scroll"><table><thead><tr><th>Datum</th><th>Zähler</th><th>Stand</th><th>Differenz</th><th>Foto</th><th>Aktion</th></tr></thead><tbody id="rows"></tbody></table></div></section></main>
 <script>
 'use strict';
 const $=id=>document.getElementById(id),KEY='energie-v1',CFG='energie-config-v1';
 function load(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}}
-let entries=load(KEY,[]),cfg=load(CFG,{prices:{}}),token=null,files=[],photoBlob=null,photoUrl=null,activeFile=null,editId=null,worker=null,ocrBusy=false;
+let entries=load(KEY,[]),cfg=load(CFG,{prices:{}}),token=null,files=[],photoBlob=null,photoUrl=null,activeFile=null,editId=null,worker=null,ocrBusy=false;let drafts=load('energie-ocr-v2',{}),batchRunning=false,stopBatch=false,photoRequest=0;
 const fmt=n=>new Intl.NumberFormat('de-DE',{maximumFractionDigits:3}).format(n),day=s=>Date.parse(s+'T00:00:00Z'),DAY=86400000,today=()=>new Date().toLocaleDateString('sv-SE'),key=r=>[r.type,r.meter,r.unit].join(' · ');
 const status=s=>$('status').textContent=s;
 function save(){localStorage.setItem(KEY,JSON.stringify(entries));render()}
 function config(){cfg.client=$('client').value.trim();cfg.folder=$('folder').value.trim().match(/\/folders\/([\w-]+)/)?.[1]||$('folder').value.trim();localStorage.setItem(CFG,JSON.stringify(cfg))}
 function dateFromName(s){const m=s.match(/^(\d{4})(\d{2})(\d{2})/);return m?m[1]+'-'+m[2]+'-'+m[3]:today()}
 const DEFAULT_CLIENT='857757756518-fel4dduprv74h6r8dn6a8i28ugfg39p0.apps.googleusercontent.com';const setupFolder=new URLSearchParams(location.hash.slice(1)).get('folder');$('client').value=cfg.client||DEFAULT_CLIENT;$('folder').value=(setupFolder&&/^[-\w]+$/.test(setupFolder)?setupFolder:null)||cfg.folder||'';if(setupFolder&&/^[-\w]+$/.test(setupFolder)){config();history.replaceState(null,'',location.pathname+location.search)}$('date').value=today();$('saveConfig').onclick=()=>{config();status('Einstellungen gespeichert.')};
-$('type').onchange=()=>{$('unit').value=['Gas','Wasser'].includes($('type').value)?'m³':'kWh';$('meter').value=$('type').value==='Strombezug'?'1.8.0':$('type').value==='Einspeisung'?'2.8.0':''};$('type').onchange();
+$('type').onchange=()=>{$('unit').value=!$('type').value?'':['Gas','Wasser'].includes($('type').value)?'m³':'kWh';$('meter').value=$('type').value==='Strombezug'?'1.8.0':$('type').value==='Einspeisung'?'2.8.0':''};$('type').onchange();
 function el(tag,txt){let e=document.createElement(tag);if(txt!==undefined)e.textContent=txt;return e}
 function bars(id,arr,unit){const box=$(id);box.replaceChildren();if(!arr.length){box.append(el('p','Noch keine auswertbaren Ableseintervalle.'));return}const max=Math.max(...arr.map(x=>x[1]),1);for(const [name,n] of arr){const row=el('div');row.className='barline';const track=el('div');track.className='track';const b=el('div');b.className='bar';b.style.width=(100*n/max)+'%';track.append(b);row.append(el('span',name),track,el('span',fmt(n)+' '+unit));box.append(row)}}
 function allocations(list){let y={},m={};for(let i=1;i<list.length;i++){const a=list[i-1],b=list[i],t=day(a.date),end=day(b.date),d=b.value-a.value;if(end<=t||d<0)continue;let cur=t;while(cur<end){const dt=new Date(cur),next=Math.min(end,Date.UTC(dt.getUTCFullYear(),dt.getUTCMonth()+1,1)),v=d*(next-cur)/(end-t),yr=String(dt.getUTCFullYear()),mo=yr+'-'+String(dt.getUTCMonth()+1).padStart(2,'0');y[yr]=(y[yr]||0)+v;m[mo]=(m[mo]||0)+v;cur=next}}return{y,m}}
 function render(){const f=$('filter'),old=f.value,keys=[...new Set(entries.map(key))].sort();f.replaceChildren();for(const k of keys){let o=el('option',k);o.value=k;f.append(o)}if(keys.includes(old))f.value=old;const selected=f.value,list=entries.filter(r=>key(r)===selected).sort((a,b)=>a.date.localeCompare(b.date));$('price').value=cfg.prices?.[selected]??'';const l=list.at(-1),p=list.at(-2),u=l?.unit||'';for(const id of ['last','delta','avg','forecast'])$(id).textContent='—';for(const id of ['lastdate','interval','cost'])$(id).textContent='';if(l){$('last').textContent=fmt(l.value)+' '+u;$('lastdate').textContent=l.date}if(p){const days=(day(l.date)-day(p.date))/DAY,d=l.value-p.value;if(days>0&&d>=0){$('delta').textContent=fmt(d)+' '+u;$('interval').textContent=days+' Tage';$('avg').textContent=fmt(d/days)+' '+u;$('forecast').textContent=fmt(d/days*365)+' '+u;const price=cfg.prices?.[selected];if(price!==undefined&&price!=='')$('cost').textContent='≈ '+fmt(d/days*365*Number(price))+' € ohne Grundpreis'}else $('interval').textContent='Zählerwechsel / Daten prüfen'}const {y,m}=allocations(list);bars('years',Object.entries(y),u);const ys=$('year'),prev=ys.value;ys.replaceChildren();for(const yr of Object.keys(y).sort().reverse())ys.append(el('option',yr));if(Object.keys(y).includes(prev))ys.value=prev;bars('months',Object.entries(m).filter(([k])=>k.startsWith(ys.value)),u);$('rows').replaceChildren();for(let i=list.length-1;i>=0;i--){const r=list[i],tr=el('tr'),diff=i?r.value-list[i-1].value:null;for(const v of [r.date,key(r),fmt(r.value),diff===null?'—':diff<0?'Wechsel?':fmt(diff)])tr.append(el('td',v));const td=el('td');if(r.fileId){const a=el('a','Original');a.href='https://drive.google.com/file/d/'+encodeURIComponent(r.fileId)+'/view';a.target='_blank';a.rel='noopener';td.append(a)}else td.textContent=r.filename||'—';tr.append(td);const a=el('td'),b=el('button','Bearbeiten'),d=el('button','Löschen');b.onclick=()=>edit(r);d.onclick=()=>{if(confirm('Ablesung löschen?')){entries=entries.filter(x=>x.id!==r.id);save()}};a.append(b,d);tr.append(a);$('rows').append(tr)}renderQueue()}
 $('filter').onchange=render;$('year').onchange=render;$('price').onchange=()=>{cfg.prices??={};cfg.prices[$('filter').value]=$('price').value;config();render()};
-function reset(){editId=null;activeFile=null;photoBlob=null;if(photoUrl)URL.revokeObjectURL(photoUrl);photoUrl=null;$('photo').style.display='none';$('photo').removeAttribute('src');$('ocr').disabled=true;$('ocrText').value='';$('value').value='';$('date').value=today();$('source').textContent='Manuelle Ablesung'}$('reset').onclick=reset;
+function reset(){clearReview();editId=null;activeFile=null;photoBlob=null;if(photoUrl)URL.revokeObjectURL(photoUrl);photoUrl=null;$('photo').style.display='none';$('photo').removeAttribute('src');$('ocr').disabled=true;$('ocrText').value='';$('value').value='';$('date').value=today();$('source').textContent='Manuelle Ablesung'}$('reset').onclick=reset;
 function edit(r){reset();editId=r.id;activeFile={id:r.fileId,name:r.filename};$('date').value=r.date;$('type').value=r.type;$('meter').value=r.meter;$('unit').value=r.unit;$('value').value=String(r.value);$('source').textContent=r.filename||'Manuelle Ablesung';$('reading').scrollIntoView({behavior:'smooth'})}
-$('reading').onsubmit=e=>{e.preventDefault();const raw=$('value').value.trim();const value=Number(raw.includes(',')?raw.replace(/\./g,'').replace(',','.'):raw);if(!raw||!Number.isFinite(value)||value<0){alert('Bitte einen gültigen Zählerstand eingeben.');return}const r={id:editId||crypto.randomUUID?.()||String(Date.now()),date:$('date').value,type:$('type').value,meter:$('meter').value.trim(),unit:$('unit').value,value,fileId:activeFile?.id||null,filename:activeFile?.name||null};if(!r.meter)return;const duplicate=entries.find(x=>x.id!==r.id&&key(x)===key(r)&&x.date===r.date);if(duplicate&&!confirm('Für dieses Datum existiert bereits eine Ablesung. Ersetzen?'))return;entries=entries.filter(x=>x.id!==r.id&&x.id!==duplicate?.id);entries.push(r);save();$('filter').value=key(r);render();reset();status('Zählerstand gespeichert.')};
+$('reading').onsubmit=e=>{e.preventDefault();const raw=$('value').value.trim();const value=Number(raw.includes(',')?raw.replace(/\./g,'').replace(',','.'):raw);if(!raw||!Number.isFinite(value)||value<0){alert('Bitte einen gültigen Zählerstand eingeben.');return}const r={id:editId||crypto.randomUUID?.()||String(Date.now()),date:$('date').value,type:$('type').value,meter:$('meter').value.trim(),unit:$('unit').value,value,fileId:activeFile?.id||null,filename:activeFile?.name||null};if(!r.meter)return;const duplicate=entries.find(x=>x.id!==r.id&&key(x)===key(r)&&x.date===r.date);if(duplicate&&!confirm('Für dieses Datum existiert bereits eine Ablesung. Ersetzen?'))return;entries=entries.filter(x=>x.id!==r.id&&x.id!==duplicate?.id);entries.push(r);save();$('filter').value=key(r);render();reset();status('Zählerstand gespeichert.');const next=files.find(f=>validDraft(f)&&!confirmed(f));if(next&&!batchRunning)openFile(next)};
 async function api(url){const r=await fetch(url,{headers:{Authorization:'Bearer '+token}});if(!r.ok)throw Error('Google Drive: HTTP '+r.status+(r.status===401?' – bitte erneut verbinden.':''));return r}
-async function listFiles(){status('Drive-Ordner wird gelesen …');let page;files=[];do{const q=new URLSearchParams({q:"'"+cfg.folder+"' in parents and trashed = false",fields:'nextPageToken,files(id,name,mimeType,createdTime)',pageSize:'1000',orderBy:'name'});if(page)q.set('pageToken',page);let data=await(await api('https://www.googleapis.com/drive/v3/files?'+q)).json();files.push(...data.files.filter(f=>f.mimeType.startsWith('image/')));page=data.nextPageToken}while(page);renderQueue();status(files.length+' Fotos im Drive-Ordner gefunden. Bitte Ablesungen bestätigen.')}
-function renderQueue(){const q=$('queue');q.replaceChildren();for(const f of files){let done=entries.some(r=>r.fileId===f.id),b=el('button',(done?'✓ ':'○ ')+f.name);b.onclick=async()=>{try{status('Foto wird geladen …');const blob=await(await api('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(f.id)+'?alt=media')).blob();showPhoto(blob,f);status('Foto bereit. Zählerstand prüfen und speichern.')}catch(e){status(e.message)}};q.append(b)}}
+async function listFiles(){status('Drive-Ordner wird gelesen …');let page;files=[];do{const q=new URLSearchParams({q:"'"+cfg.folder+"' in parents and trashed = false",fields:'nextPageToken,files(id,name,mimeType,createdTime,modifiedTime)',pageSize:'1000',orderBy:'name'});if(page)q.set('pageToken',page);let data=await(await api('https://www.googleapis.com/drive/v3/files?'+q)).json();files.push(...data.files.filter(f=>f.mimeType.startsWith('image/')));page=data.nextPageToken}while(page);renderQueue();status(files.length+' Fotos im Drive-Ordner gefunden.');if($('autoBatch').checked)await runBatch(false)}
+
+function confirmed(f){return entries.some(r=>r.fileId===f.id)}
+function validDraft(f){const d=drafts[f.id];return d&&d.modifiedTime===(f.modifiedTime||'')?d:null}
+function storeDraft(f,d){drafts[f.id]={...d,modifiedTime:f.modifiedTime||''};localStorage.setItem('energie-ocr-v2',JSON.stringify(drafts))}
+function pendingFiles(retry=false){return files.filter(f=>!confirmed(f)&&(retry?validDraft(f)?.error:!validDraft(f)))}
+function renderQueue(){
+ const q=$('queue');q.replaceChildren();
+ for(const f of files){const done=confirmed(f),d=validDraft(f);
+ const prefix=done?'✓ Bestätigt':d?.error?'! Fehler':d?'◉ Prüfen':'○ Neu';
+ const b=el('button',prefix+' · '+f.name);b.onclick=()=>openFile(f);q.append(b)}
+ $('photoCount').textContent=token?String(files.length):'—';
+ $('reviewCount').textContent=String(files.filter(f=>!confirmed(f)&&validDraft(f)&&!validDraft(f).error).length);
+ $('confirmedCount').textContent=String(files.filter(confirmed).length);
+ $('batchStart').disabled=!token||batchRunning||ocrBusy||!pendingFiles().length;
+ $('batchRetry').disabled=!token||batchRunning||ocrBusy||!pendingFiles(true).length;
+ $('batchStop').disabled=!batchRunning;
+ $('nextReview').disabled=!token||!files.some(f=>!confirmed(f)&&validDraft(f));
+ $('sync').disabled=batchRunning;$('ocr').disabled=ocrBusy||batchRunning||!photoBlob;
+}
+async function openFile(f){
+ const request=++photoRequest;
+ try{status('Foto wird geladen …');const blob=await(await api('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(f.id)+'?alt=media')).blob();
+ if(request!==photoRequest||!token)return;
+ showPhoto(blob,f);const d=validDraft(f);if(d)displayDraft(d);
+ status('Foto bereit. Zählerstand und Zählertyp am Original prüfen.');
+ $('reviewInfo').scrollIntoView({behavior:'smooth',block:'start'});
+ }catch(e){if(request===photoRequest)status(e.message)}
+}
 $('sync').onclick=()=>{config();if(!cfg.client||!/^[-\w]+$/.test(cfg.folder)){ $('settings').open=true;status('Bitte OAuth-Client-ID und gültige Ordner-ID eintragen.');return}if(!window.google?.accounts?.oauth2){status('Google-Anmeldung noch nicht geladen. Bitte neu laden.');return}const c=google.accounts.oauth2.initTokenClient({client_id:cfg.client,scope:'https://www.googleapis.com/auth/drive.readonly',callback:async r=>{if(r.error){status(r.error);return}token=r.access_token;try{await listFiles()}catch(e){status(e.message)}},error_callback:e=>status('Anmeldung fehlgeschlagen: '+e.type)});c.requestAccessToken({prompt:''})};
-$('disconnect').onclick=()=>{if(token&&window.google?.accounts?.oauth2)google.accounts.oauth2.revoke(token,()=>{});token=null;files=[];reset();renderQueue();status('Drive getrennt.')};
-function showPhoto(blob,f){reset();activeFile=f;photoBlob=blob;photoUrl=URL.createObjectURL(blob);$('photo').src=photoUrl;$('photo').style.display='block';$('date').value=dateFromName(f.name);$('source').textContent=f.name;$('ocr').disabled=ocrBusy}
+$('disconnect').onclick=()=>{stopBatch=true;photoRequest++;if(token&&window.google?.accounts?.oauth2)google.accounts.oauth2.revoke(token,()=>{});token=null;files=[];reset();renderQueue();status('Drive getrennt.')};
+function showPhoto(blob,f){reset();activeFile=f;photoBlob=blob;photoUrl=URL.createObjectURL(blob);$('photo').src=photoUrl;$('photo').style.display='block';$('date').value=dateFromName(f.name);$('source').textContent=f.name;$('ocr').disabled=ocrBusy||batchRunning;$('type').value='';$('unit').value='';$('meter').value=''}
 $('localPhoto').onchange=e=>{const f=e.target.files[0];if(f)showPhoto(f,{name:f.name})};
-$('ocr').onclick=async()=>{if(!photoBlob||ocrBusy)return;const blob=photoBlob;ocrBusy=true;$('ocr').disabled=true;try{if(!window.Tesseract)await new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';s.onload=ok;s.onerror=no;document.head.append(s)});status('Texterkennung läuft im Browser …');worker??=await Tesseract.createWorker('eng',1,{logger:m=>{if(m.status==='recognizing text')status('Texterkennung: '+Math.round(m.progress*100)+' %')}});const {data}=await worker.recognize(blob);if(photoBlob===blob)$('ocrText').value=data.text;status('OCR abgeschlossen. Bitte Zahl und Register selbst prüfen und eintragen.')}catch(e){status('OCR fehlgeschlagen: '+(e.message||e))}finally{ocrBusy=false;$('ocr').disabled=!photoBlob}};
+
+function clearReview(){$('reviewInfo').textContent='';$('candidates').replaceChildren()}
+function inferReading(text,confidence){
+ const normalized=text.replace(/\r/g,'').replace(/㎥/g,'m³');
+ const lines=normalized.split('\n').map(x=>x.trim()).filter(Boolean);
+ const result=[];const seen=new Set();
+ const regPattern=/\b([12])\s*[.:]\s*8\s*[.:]\s*([012])\b/g;
+ function add(raw,type='',meter='',unit='',basis='Zahl im Foto'){
+   const v=raw.trim().replace(/\s/g,'');if(!/^\d{1,10}(?:[.,]\d{1,4})?$/.test(v)&&!/^\d{1,3}(?:[.]\d{3})+(?:,\d{1,4})?$/.test(v))return;
+   const val=v.includes(',')?Number(v.replace(/\./g,'').replace(',','.')):Number(v);
+   if(!Number.isFinite(val))return;
+   const k=[v,type,meter,unit].join('|');if(seen.has(k))return;seen.add(k);
+   result.push({raw:v,value:val,type,meter,unit,basis});
+ }
+ function numbers(str){return [...str.matchAll(/(?<![\d.,])(?:\d{1,3}(?:\.\d{3})+(?:,\d{1,4})?|\d{1,10}(?:[.,]\d{1,4})?)(?![\d.,])/g)].map(m=>m[0])}
+ for(let i=0;i<lines.length;i++){
+   const line=lines[i];const regs=[...line.matchAll(regPattern)];
+   for(const reg of regs){
+     const meter=reg[1]+'.8.'+reg[2],type=reg[1]==='1'?'Strombezug':'Einspeisung';
+     const after=line.slice(reg.index+reg[0].length).split(/\b[12]\s*[.:]\s*8\s*[.:]\s*[012]\b/)[0];
+     let candidates=numbers(after);
+     if(!candidates.length&&i+1<lines.length&&!/\b[12]\s*[.:]\s*8\s*[.:]\s*[012]\b/.test(lines[i+1]))candidates=numbers(lines[i+1]);
+     for(const n of candidates)add(n,type,meter,'kWh','OBIS '+meter+' erkannt');
+   }
+   const clean=line.replace(regPattern,' ');
+   const units=[...clean.matchAll(/(\d{1,10}(?:[.,]\d{1,4})?)\s*(kwh|mwh|m[³3])\b/gi)];
+   // Unicode superscript ³ is not a word character; handle it explicitly.
+   const unitMatches=[...clean.matchAll(/(\d{1,10}(?:[.,]\d{1,4})?)\s*(kwh|mwh|m[³3])(?=\s|$|[;,.])/gi)];
+   for(const m of unitMatches){const unit=m[2].toLowerCase()==='kwh'?'kWh':m[2].toLowerCase()==='mwh'?'MWh':'m³';
+    const water=/\b(wasser|water|aqu[a-z]+)\b/i.test(normalized),gas=/\b(erdgas|gas|gaszähler)\b/i.test(normalized);
+    const type=unit==='m³'&&water&&!gas?'Wasser':unit==='m³'&&gas&&!water?'Gas':'';
+    add(m[1],type,'',unit,'Einheit erkannt');
+   }
+ }
+ // Unclassified alternatives are deliberately not assigned to a meter.
+ for(const line of lines){const clean=line.replace(regPattern,' ');for(const n of numbers(clean))if(n.replace(/[.,]/g,'').length>=3)add(n,'','','','Weitere erkannte Zahl')}
+ const rank=c=>c.meter?0:c.unit?1:2;
+ return {text:normalized.slice(0,12000),confidence:Number.isFinite(confidence)?Math.round(confidence):null,candidates:result.sort((a,b)=>rank(a)-rank(b)).slice(0,24)};
+}
+function displayDraft(d){
+ clearReview();$('ocrText').value=d.text||'';
+ if(d.error){$('reviewInfo').textContent='Auswertung fehlgeschlagen: '+d.error+' – bitte erneut auslesen oder manuell ablesen.';return}
+ $('reviewInfo').textContent=(d.candidates.length?'Erkannte Zahlen – Vorschläge, keine bestätigten Messwerte.':'Keine eindeutige Zahl erkannt. Bitte manuell ablesen.')+(d.confidence===null?'':' OCR-Textqualität: '+d.confidence+' %.');
+ function apply(c){$('value').value=c.raw;$('type').value=c.type;$('unit').value=c.unit;$('meter').value=c.meter}
+ for(const c of d.candidates){const b=el('button',c.raw+(c.unit?' '+c.unit:'')+(c.meter?' · '+c.meter:'')+' · '+c.basis);b.type='button';b.onclick=()=>apply(c);$('candidates').append(b)}
+ const typed=d.candidates.filter(c=>c.meter);
+ if(typed.length===1)apply(typed[0]);
+}
+async function ensureWorker(){
+ if(!window.Tesseract)await new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';s.onload=ok;s.onerror=()=>no(Error('OCR-Bibliothek nicht geladen'));document.head.append(s)});
+ worker??=await Tesseract.createWorker('eng',1,{logger:m=>{if(m.status==='recognizing text'&&!batchRunning)status('Texterkennung: '+Math.round(m.progress*100)+' %')}});
+ return worker;
+}
+async function recognizePhoto(blob){
+ const w=await ensureWorker();let input=blob;
+ try{const img=await createImageBitmap(blob);try{const ratio=Math.min(1,2400/Math.max(img.width,img.height));const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.width*ratio));canvas.height=Math.max(1,Math.round(img.height*ratio));const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0,canvas.width,canvas.height);input=canvas}catch(e){}finally{img.close()}}catch(e){}
+ const {data}=await w.recognize(input);return inferReading(data.text,data.confidence);
+}
+async function runBatch(retry=false){
+ if(batchRunning||ocrBusy||!token)return;
+ const list=pendingFiles(retry);if(!list.length){$('batchStatus').textContent='Keine neuen Fotos zur Auswertung.';return}
+ batchRunning=true;stopBatch=false;renderQueue();$('batchProgress').max=list.length;$('batchProgress').value=0;
+ let count=0,errors=0;
+ try{
+ await ensureWorker();
+ for(const f of list){
+   if(stopBatch||!token)break;
+   $('batchStatus').textContent='Foto '+(count+1)+' von '+list.length+' wird ausgewertet: '+f.name;
+   try{const blob=await(await api('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(f.id)+'?alt=media')).blob();
+      if(stopBatch||!token)break;
+      const d=await recognizePhoto(blob);if(stopBatch||!token)break;
+      storeDraft(f,d);
+   }catch(e){if(stopBatch||!token)break;if(/HTTP (401|403|429)/.test(e.message)){status(e.message);break}
+      storeDraft(f,{error:String(e.message||e),text:'',confidence:null,candidates:[]});errors++;
+   }
+   count++;$('batchProgress').value=count;renderQueue();
+ }
+ $('batchStatus').textContent=count+' von '+list.length+' verarbeitet · '+errors+' Fehler. '+(stopBatch?'Gestoppt; beim nächsten Start fortsetzbar.':count<list.length?'Verarbeitung unterbrochen; bitte erneut verbinden.':'Vorschläge stehen zur Kontrolle bereit.');
+ }catch(e){$('batchStatus').textContent='Verarbeitung konnte nicht starten: '+(e.message||e)}
+ finally{batchRunning=false;renderQueue()}
+}
+$('autoBatch').checked=cfg.autoBatch!==false;
+$('autoBatch').onchange=()=>{cfg.autoBatch=$('autoBatch').checked;config()};
+$('batchStart').onclick=()=>runBatch(false);
+$('batchRetry').onclick=()=>runBatch(true);
+$('batchStop').onclick=()=>{stopBatch=true;$('batchStatus').textContent='Wird nach dem aktuellen Foto gestoppt …'};
+$('nextReview').onclick=()=>{const f=files.find(f=>!confirmed(f)&&validDraft(f));if(f)openFile(f)};
+$('ocr').onclick=async()=>{if(!photoBlob||ocrBusy||batchRunning)return;const blob=photoBlob,f=activeFile;ocrBusy=true;renderQueue();try{status('Texterkennung läuft im Browser …');const d=await recognizePhoto(blob);if(f?.id)storeDraft(f,d);if(photoBlob===blob)displayDraft(d);status('OCR abgeschlossen. Bitte Werte anhand des Originals bestätigen.')}catch(e){status('OCR fehlgeschlagen: '+(e.message||e))}finally{ocrBusy=false;renderQueue()}};
 function download(name,content,type){const a=el('a'),u=URL.createObjectURL(new Blob([content],{type}));a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
 const quote=s=>'"'+String(s??'').replaceAll('"','""')+'"';$('csv').onclick=()=>download('energie.csv','\ufeff'+[['Datum','Typ','Zähler','Einheit','Stand','Datei'],...entries.map(r=>[r.date,r.type,r.meter,r.unit,String(r.value).replace('.',','),r.filename])].map(r=>r.map(quote).join(';')).join('\n'),'text/csv;charset=utf-8');
 $('backup').onclick=()=>download('energie-backup.json',JSON.stringify(entries,null,2),'application/json');
